@@ -1,6 +1,6 @@
 # Rheidon WB500-11K — Local control via OCPP (Home Assistant)
 
-> **Version 0.5.2**
+> **Version 0.5.3**
 
 A **fully local** Home Assistant integration for the Rheidon WB500-11K / WB500-11K-C-EU
 wallbox — no Rheidon cloud, no Bluetooth.
@@ -93,3 +93,8 @@ The scheduler checks once a minute and sends start/stop at the matching wall-clo
 (local time).
 
 The charger connects in and reports automatically; entities populate once it does.
+
+## Mirrors
+
+- GitHub: <https://github.com/toglader/rheidon-local-ha>
+- Gitea: <https://gitea.diodi.net/teg/rheidon-local-ha> (synced in both directions)
