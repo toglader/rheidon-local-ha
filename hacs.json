@@ -1,0 +1,7 @@
+{
+  "name": "Rheidon Local (OCPP)",
+  "content_in_root": false,
+  "domains": ["rheidon_local"],
+  "homeassistant": "2024.1.0",
+  "render_readme": true
+}

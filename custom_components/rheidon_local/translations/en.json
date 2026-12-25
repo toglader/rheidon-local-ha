@@ -1,0 +1,148 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Rheidon local (OCPP)",
+        "description": "Runs a local OCPP CSMS. The charger must be pointed at this Home Assistant instance (see the README for the DNAT/DNS redirect).",
+        "data": {
+          "port": "CSMS listen port",
+          "id_tag": "RFID idTag (optional; empty = use the first card reported by the charger)"
+        }
+      }
+    },
+    "error": {
+      "invalid_port": "Port must be between 1 and 65535"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Charging schedules",
+        "description": "Add, edit or remove charging schedules (max 10).",
+        "menu_options": {
+          "add": "Add schedule",
+          "edit": "Edit schedule",
+          "delete": "Delete schedule",
+          "done": "Done"
+        }
+      },
+      "add": {
+        "title": "Add schedule",
+        "data": {
+          "name": "Name",
+          "enabled": "Enabled",
+          "start": "Start time",
+          "stop": "Stop time",
+          "days": "Days",
+          "repeat": "Repeat weekly",
+          "mode": "Mode",
+          "current": "Current (A)"
+        }
+      },
+      "edit": {
+        "title": "Edit schedule",
+        "data": {
+          "index": "Schedule"
+        }
+      },
+      "edit_form": {
+        "title": "Edit schedule",
+        "data": {
+          "name": "Name",
+          "enabled": "Enabled",
+          "start": "Start time",
+          "stop": "Stop time",
+          "days": "Days",
+          "repeat": "Repeat weekly",
+          "mode": "Mode",
+          "current": "Current (A)"
+        }
+      },
+      "delete": {
+        "title": "Delete schedule",
+        "data": {
+          "index": "Schedule"
+        }
+      }
+    },
+    "error": {
+      "max_schedules": "Maximum of 10 schedules reached",
+      "no_times": "Set at least a start or a stop time"
+    }
+  },
+  "entity": {
+    "sensor": {
+      "voltage_l1": {
+        "name": "Voltage L1"
+      },
+      "voltage_l2": {
+        "name": "Voltage L2"
+      },
+      "voltage_l3": {
+        "name": "Voltage L3"
+      },
+      "current_l1": {
+        "name": "Current L1"
+      },
+      "current_l2": {
+        "name": "Current L2"
+      },
+      "current_l3": {
+        "name": "Current L3"
+      },
+      "power_l1": {
+        "name": "Power L1"
+      },
+      "power_l2": {
+        "name": "Power L2"
+      },
+      "power_l3": {
+        "name": "Power L3"
+      },
+      "power": {
+        "name": "Power"
+      },
+      "energy": {
+        "name": "Energy"
+      },
+      "status": {
+        "name": "Status"
+      },
+      "charging_current": {
+        "name": "Charge current"
+      },
+      "cards": {
+        "name": "RFID cards"
+      }
+    },
+    "binary_sensor": {
+      "connected": {
+        "name": "Connected"
+      },
+      "charging": {
+        "name": "Charging"
+      }
+    },
+    "number": {
+      "charge_current": {
+        "name": "Charge current"
+      }
+    },
+    "select": {
+      "charge_mode": {
+        "name": "Charge mode"
+      },
+      "rfid_tag": {
+        "name": "RFID tag"
+      }
+    },
+    "button": {
+      "start_charging": {
+        "name": "Start charging"
+      },
+      "stop_charging": {
+        "name": "Stop charging"
+      }
+    }
+  }
+}

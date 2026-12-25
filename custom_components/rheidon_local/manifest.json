@@ -1,0 +1,9 @@
+{
+  "domain": "rheidon_local",
+  "name": "Rheidon Local (OCPP)",
+  "codeowners": ["@toglader"],
+  "config_flow": true,
+  "documentation": "https://github.com/toglader/rheidon-local-ha",
+  "iot_class": "local_push",
+  "version": "0.5.1"
+}
