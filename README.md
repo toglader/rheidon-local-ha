@@ -1,6 +1,6 @@
 # Rheidon WB500-11K — Local control via OCPP (Home Assistant)
 
-> **Version 0.5.6**
+> **Version 0.5.7**
 
 A **fully local** Home Assistant integration for the Rheidon WB500-11K / WB500-11K-C-EU
 wallbox — no Rheidon cloud, no Bluetooth.
@@ -31,27 +31,25 @@ control.
 
 ## 1. Point the charger at Home Assistant
 
-The charger dials a hard-coded `8.211.24.170:7073` CSMS. Make it dial Home Assistant
-instead using **one** of these options.
+The charger dials a hard-coded `8.211.24.170:7073` CSMS by default. Make it dial Home
+Assistant instead using **one** of these options. You can switch back or change the CSMS
+later — see [Change the CSMS later](#change-the-csms-later).
 
 ### Option A — repoint the CSMS via the cloud (no router changes)
 
 The Rheidon+ app has an OCPP-settings page; the bundled script does the same from the
-command line. It logs into your Rheidon+ account and repoints the charger at your CSMS:
+command line. It logs into your Rheidon+ account, sets the charger's CSMS URL to
+`ws://<host>:<port>/ws/CentralSystemService/<deviceNo>`, and enables the OCPP override:
 
 ```bash
 python3 scripts/rheidon_csms.py set --host <ha-ip> --port 7073
 ```
 
 - `<ha-ip>` must be reachable from the charger (same LAN / subnet).
-- The charger must be **online** when you run it; the new address applies on its next
-  (re)connect — power-cycle it afterwards if it doesn't pick it up.
-- Check / revert any time:
-  ```bash
-  python3 scripts/rheidon_csms.py status
-  python3 scripts/rheidon_csms.py reset   # restore the vendor cloud CSMS
-  ```
-- Credentials come from `RHEIDON_EMAIL` / `RHEIDON_PASSWORD` env vars, or are prompted.
+- The charger must be **online with the Rheidon cloud** when you run it; the new address
+  applies on its next (re)connect — power-cycle it afterwards if it doesn't pick it up.
+- With several devices, pass `--dev-id <devId>` or `--device-no <deviceNo>` **before** the
+  subcommand, e.g. `python3 scripts/rheidon_csms.py --dev-id <devId> status`.
 
 ### Option B — router DNAT (no cloud involved)
 
@@ -63,6 +61,47 @@ iptables -t nat -A PREROUTING -s <charger-ip> -d 8.211.24.170 -p tcp \
 ```
 (OpenWrt: a port-forward / traffic rule, source = charger, destination `8.211.24.170`,
 port 7073, redirect to HA.)
+
+To stop redirecting to HA, remove the rule with `-D` instead of `-A` (or disable the
+OpenWrt traffic rule), then power-cycle the charger.
+
+### Change the CSMS later
+
+Only one CSMS is active at a time. While the charger is pointed at Home Assistant, the
+Rheidon cloud shows it as offline and cloud-only features (including cloud firmware
+checks/updates) are unavailable.
+
+Use the script to inspect or change the target (run from the repo root):
+
+```bash
+# Show the current CSMS URL, enabled state, connection state and last error
+python3 scripts/rheidon_csms.py status
+
+# Point at Home Assistant again, or at a new host / port
+python3 scripts/rheidon_csms.py set --host <ha-ip> --port 7073
+
+# Or supply a full custom WebSocket URL
+python3 scripts/rheidon_csms.py set --url wss://<host>:<port>/ws/CentralSystemService/<deviceNo>
+
+# Restore the vendor cloud CSMS (needed for the Rheidon+ app / cloud firmware updates)
+python3 scripts/rheidon_csms.py reset
+
+# Preview a change without saving it
+python3 scripts/rheidon_csms.py set --host <ha-ip> --port 7073 --dry-run
+python3 scripts/rheidon_csms.py reset --dry-run
+```
+
+- `set` enables the OCPP server override (`ocppEnable: true`); `reset` restores
+  `ws://8.211.24.170:7073/ws/CentralSystemService/<deviceNo>` and disables the override.
+- The cloud API only queues a change; the charger applies it when it next connects to the
+  Rheidon cloud. If it is currently offline to the cloud (for example because of a local
+  redirect), revert that redirect and power-cycle the charger so it can pick up the new
+  configuration.
+- If you used **Option B** (DNAT), `reset` does not remove the router rule — remove that
+  too. If you used both options, undo both.
+- Credentials come from `RHEIDON_EMAIL` / `RHEIDON_PASSWORD` env vars, or are prompted
+  (`--email` is also supported); the password prompt is hidden.
+- After switching, check `status` and the integration's **Connected** binary sensor.
 
 ### Make the CSMS port reachable
 

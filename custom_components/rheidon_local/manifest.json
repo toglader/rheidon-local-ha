@@ -6,5 +6,5 @@
   "documentation": "https://github.com/toglader/rheidon-local-ha",
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/toglader/rheidon-local-ha/issues",
-  "version": "0.5.6"
+  "version": "0.5.7"
 }
