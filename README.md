@@ -1,6 +1,6 @@
 # Rheidon WB500-11K — Local control via OCPP (Home Assistant)
 
-> **Version 0.5.5**
+> **Version 0.5.6**
 
 A **fully local** Home Assistant integration for the Rheidon WB500-11K / WB500-11K-C-EU
 wallbox — no Rheidon cloud, no Bluetooth.
@@ -12,8 +12,9 @@ wallbox — no Rheidon cloud, no Bluetooth.
 The charger is a standard **OCPP 1.6J** charge point (an ESP32). It normally dials the
 vendor's cloud CSMS at the public IP `8.211.24.170:7073` (what `api.rheidon-tech.com`
 resolves to; plain WebSocket, path `/ws/CentralSystemService/<id>`). This integration runs
-a **local CSMS** inside Home Assistant; redirect the charger's connection to HA and you get
-full local control.
+a **local CSMS** inside Home Assistant; point the charger at it — either by repointing its
+CSMS through the Rheidon cloud, or by redirecting the connection — and you get full local
+control.
 
 ## What it does
 
@@ -30,10 +31,32 @@ full local control.
 
 ## 1. Point the charger at Home Assistant
 
-The charger dials a hard-coded `8.211.24.170:7073`. Redirect it to HA (which runs on
-`<ha-ip>:<port>`):
+The charger dials a hard-coded `8.211.24.170:7073` CSMS. Make it dial Home Assistant
+instead using **one** of these options.
 
-**Router DNAT** (works with the hard-coded IP):
+### Option A — repoint the CSMS via the cloud (no router changes)
+
+The Rheidon+ app has an OCPP-settings page; the bundled script does the same from the
+command line. It logs into your Rheidon+ account and repoints the charger at your CSMS:
+
+```bash
+python3 scripts/rheidon_csms.py set --host <ha-ip> --port 7073
+```
+
+- `<ha-ip>` must be reachable from the charger (same LAN / subnet).
+- The charger must be **online** when you run it; the new address applies on its next
+  (re)connect — power-cycle it afterwards if it doesn't pick it up.
+- Check / revert any time:
+  ```bash
+  python3 scripts/rheidon_csms.py status
+  python3 scripts/rheidon_csms.py reset   # restore the vendor cloud CSMS
+  ```
+- Credentials come from `RHEIDON_EMAIL` / `RHEIDON_PASSWORD` env vars, or are prompted.
+
+### Option B — router DNAT (no cloud involved)
+
+Redirect the hard-coded `8.211.24.170:7073` to HA:
+
 ```bash
 iptables -t nat -A PREROUTING -s <charger-ip> -d 8.211.24.170 -p tcp \
     --dport 7073 -j DNAT --to <ha-ip>:7073
@@ -41,7 +64,10 @@ iptables -t nat -A PREROUTING -s <charger-ip> -d 8.211.24.170 -p tcp \
 (OpenWrt: a port-forward / traffic rule, source = charger, destination `8.211.24.170`,
 port 7073, redirect to HA.)
 
-**Docker**: publish the port when running HA, e.g. `-p 7073:7073`.
+### Make the CSMS port reachable
+
+In all cases the CSMS listen port must be reachable from the charger. For **Docker**,
+publish it, e.g. `-p 7073:7073`.
 
 ## 2. Install
 
