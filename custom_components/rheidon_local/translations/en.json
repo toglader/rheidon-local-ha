@@ -6,7 +6,9 @@
         "description": "Runs a local OCPP CSMS. The charger must be pointed at this Home Assistant instance (see the README for the DNAT/DNS redirect).",
         "data": {
           "port": "CSMS listen port",
-          "id_tag": "RFID idTag (optional; empty = use the first card reported by the charger)"
+          "id_tag": "RFID idTag (optional; empty = use the first card reported by the charger)",
+          "relay_enabled": "Relay to cloud (also control from the app)",
+          "relay_url": "Cloud CSMS URL"
         }
       }
     },
@@ -23,6 +25,7 @@
           "add": "Add schedule",
           "edit": "Edit schedule",
           "delete": "Delete schedule",
+          "relay": "Cloud relay",
           "done": "Done"
         }
       },
@@ -62,6 +65,14 @@
         "title": "Delete schedule",
         "data": {
           "index": "Schedule"
+        }
+      },
+      "relay": {
+        "title": "Cloud relay",
+        "description": "Proxy the charger's OCPP connection to the Rheidon cloud so the Rheidon+ app can also control it while it stays connected locally.",
+        "data": {
+          "relay_enabled": "Relay to cloud",
+          "relay_url": "Cloud CSMS URL"
         }
       }
     },

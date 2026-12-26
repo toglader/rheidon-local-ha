@@ -5,10 +5,13 @@ DOMAIN = "rheidon_local"
 CONF_PORT = "port"
 CONF_ID_TAG = "id_tag"
 CONF_CONNECTOR = "connector"
+CONF_RELAY = "relay_enabled"
+CONF_RELAY_URL = "relay_url"
 
 DEFAULT_PORT = 7073
 DEFAULT_ID_TAG = ""
 DEFAULT_CONNECTOR = 1
+DEFAULT_RELAY_URL = "ws://8.211.24.170:7073/ws/CentralSystemService"
 
 POLL_INTERVAL = 10  # seconds
 

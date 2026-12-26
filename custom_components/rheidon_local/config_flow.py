@@ -14,11 +14,14 @@ from .const import (
     CHARGE_MODES,
     CONF_ID_TAG,
     CONF_PORT,
+    CONF_RELAY,
+    CONF_RELAY_URL,
     CONF_SCHEDULES,
     CURRENT_MAX,
     CURRENT_MIN,
     DEFAULT_ID_TAG,
     DEFAULT_PORT,
+    DEFAULT_RELAY_URL,
     DOMAIN,
     MAX_SCHEDULES,
     WEEKDAYS,
@@ -133,9 +136,16 @@ class RheidonLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             if not 1 <= port <= 65535:
                 errors["base"] = "invalid_port"
             else:
+                relay_enabled = bool(user_input.get(CONF_RELAY, False))
+                relay_url = (user_input.get(CONF_RELAY_URL) or "").strip() or DEFAULT_RELAY_URL
                 return self.async_create_entry(
                     title=f"Rheidon Local (port {port})",
                     data={CONF_PORT: port, CONF_ID_TAG: id_tag},
+                    options={
+                        CONF_SCHEDULES: [],
+                        CONF_RELAY: relay_enabled,
+                        CONF_RELAY_URL: relay_url,
+                    },
                 )
 
         return self.async_show_form(
@@ -146,6 +156,8 @@ class RheidonLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         vol.Coerce(int), vol.Range(min=1, max=65535)
                     ),
                     vol.Required(CONF_ID_TAG, default=DEFAULT_ID_TAG): str,
+                    vol.Required(CONF_RELAY, default=False): bool,
+                    vol.Optional(CONF_RELAY_URL, default=DEFAULT_RELAY_URL): str,
                 }
             ),
             errors=errors,
@@ -170,8 +182,32 @@ class RheidonLocalOptionsFlow(config_entries.OptionsFlow):
         menu = ["add"]
         if self._schedules:
             menu += ["edit", "delete"]
-        menu.append("done")
+        menu += ["relay", "done"]
         return self.async_show_menu(step_id="init", menu_options=menu)
+
+    async def async_step_relay(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            options = dict(self.config_entry.options)
+            options[CONF_RELAY] = bool(user_input.get(CONF_RELAY, False))
+            options[CONF_RELAY_URL] = (
+                (user_input.get(CONF_RELAY_URL) or "").strip() or DEFAULT_RELAY_URL
+            )
+            return self.async_create_entry(title="", data=options)
+
+        current = dict(self.config_entry.options)
+        return self.async_show_form(
+            step_id="relay",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_RELAY, default=bool(current.get(CONF_RELAY, False))): bool,
+                    vol.Optional(
+                        CONF_RELAY_URL, default=current.get(CONF_RELAY_URL) or DEFAULT_RELAY_URL
+                    ): str,
+                }
+            ),
+            errors=errors,
+        )
 
     async def async_step_add(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         self._load_schedules()
@@ -268,6 +304,6 @@ class RheidonLocalOptionsFlow(config_entries.OptionsFlow):
         return await self.async_step_init()
 
     async def async_step_done(self, user_input: dict[str, Any] | None = None) -> FlowResult:
-        return self.async_create_entry(
-            title="", data={CONF_SCHEDULES: self._schedules}
-        )
+        options = dict(self.config_entry.options)
+        options[CONF_SCHEDULES] = self._schedules
+        return self.async_create_entry(title="", data=options)

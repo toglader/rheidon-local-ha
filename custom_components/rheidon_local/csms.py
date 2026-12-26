@@ -22,10 +22,12 @@ import asyncio
 import base64
 import hashlib
 import json
+import os
+import ssl
 import struct
 from datetime import datetime, timezone
 from typing import Any, Callable
-from urllib.parse import unquote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 MAX_HTTP_HEADER = 65536
@@ -77,6 +79,21 @@ def _build_server_frame(opcode: int, payload: bytes, fin: bool = True) -> bytes:
     return head + payload
 
 
+def _build_client_frame(opcode: int, payload: bytes, fin: bool = True) -> bytes:
+    """Build a client (masked) frame, as required by RFC 6455."""
+    b1 = (0x80 if fin else 0) | (opcode & 0x0F)
+    n = len(payload)
+    if n < 126:
+        head = bytes([b1, 0x80 | n])
+    elif n < 65536:
+        head = bytes([b1, 0x80 | 126]) + struct.pack("!H", n)
+    else:
+        head = bytes([b1, 0x80 | 127]) + struct.pack("!Q", n)
+    key = os.urandom(4)
+    masked = bytes(b ^ key[i % 4] for i, b in enumerate(payload))
+    return head + key + masked
+
+
 class WebSocketConnection:
     """Small server-side RFC 6455 connection (text frames only)."""
 
@@ -87,16 +104,23 @@ class WebSocketConnection:
         path: str,
         headers: dict[str, str],
         peer: str,
+        client: bool = False,
     ) -> None:
         self.reader = reader
         self.writer = writer
         self.path = path
         self.headers = headers
         self.peer = peer
+        self.client = client
         self.closed = False
         self._write_lock = asyncio.Lock()
         self._fragments: list[bytes] = []
         self._fragment_opcode: int | None = None
+
+    def _frame(self, opcode: int, payload: bytes) -> bytes:
+        if self.client:
+            return _build_client_frame(opcode, payload)
+        return _build_server_frame(opcode, payload)
 
     async def send_text(self, text: str) -> None:
         await self._send_frame(0x1, text.encode("utf-8"))
@@ -115,7 +139,7 @@ class WebSocketConnection:
         try:
             async with self._write_lock:
                 if not self.writer.is_closing():
-                    self.writer.write(_build_server_frame(0x8, payload))
+                    self.writer.write(self._frame(0x8, payload))
                     await self.writer.drain()
         except Exception:  # noqa: BLE001
             pass
@@ -132,7 +156,7 @@ class WebSocketConnection:
             if self.writer.is_closing():
                 self.closed = True
                 return
-            self.writer.write(_build_server_frame(opcode, payload))
+            self.writer.write(self._frame(opcode, payload))
             await self.writer.drain()
 
     async def _read_exact(self, n: int) -> bytes | None:
@@ -274,6 +298,56 @@ async def accept_websocket(
     return WebSocketConnection(reader, writer, path, headers, peer)
 
 
+async def connect_websocket(url: str, timeout: float = 10.0) -> WebSocketConnection | None:
+    """Open a client WebSocket (RFC 6455) connection to ``url`` (ws:// or wss://)."""
+    parts = urlsplit(url)
+    if parts.scheme not in ("ws", "wss"):
+        return None
+    host = parts.hostname or "127.0.0.1"
+    port = parts.port or (443 if parts.scheme == "wss" else 80)
+    path_and_query = parts.path or "/"
+    if parts.query:
+        path_and_query += "?" + parts.query
+
+    ssl_ctx = ssl.create_default_context() if parts.scheme == "wss" else None
+    try:
+        reader, writer = await asyncio.wait_for(
+            asyncio.open_connection(
+                host, port, ssl=ssl_ctx, server_hostname=host if ssl_ctx else None
+            ),
+            timeout=timeout,
+        )
+    except Exception:  # noqa: BLE001
+        return None
+
+    key = base64.b64encode(os.urandom(16)).decode("ascii")
+    request = "\r\n".join(
+        [
+            f"GET {path_and_query} HTTP/1.1",
+            f"Host: {host}:{port}",
+            "Upgrade: websocket",
+            "Connection: Upgrade",
+            f"Sec-WebSocket-Key: {key}",
+            "Sec-WebSocket-Version: 13",
+            "Sec-WebSocket-Protocol: ocpp1.6",
+            "",
+            "",
+        ]
+    )
+    try:
+        writer.write(request.encode("ascii"))
+        await writer.drain()
+        raw = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout=timeout)
+    except Exception:  # noqa: BLE001
+        writer.close()
+        return None
+    status_line = raw.decode("utf-8", errors="replace").split("\r\n", 1)[0]
+    if " 101 " not in f" {status_line} ":
+        writer.close()
+        return None
+    return WebSocketConnection(reader, writer, path_and_query, {}, f"{host}:{port}", client=True)
+
+
 def charge_point_id_from_path(path: str) -> str:
     """Use the final non-empty path segment as charge point identity.
 
@@ -300,6 +374,7 @@ class OcppProbeServer:
         connector: int = 1,
         boot_interval: int = 30,
         command_timeout: float = 8.0,
+        relay_url: str | None = None,
     ) -> None:
         self.host = host
         self.port = port
@@ -313,6 +388,7 @@ class OcppProbeServer:
         self.connector = connector
         self.boot_interval = boot_interval
         self.command_timeout = command_timeout
+        self.relay_url = relay_url
 
         self.events: list[dict[str, Any]] = []
         self.connections: list[dict[str, Any]] = []
@@ -328,6 +404,9 @@ class OcppProbeServer:
         self._next_message_id = 0
         self._next_transaction_id = 1001
         self._closed = False
+        self._relay: dict[str, WebSocketConnection] = {}
+        self._relay_start: dict[tuple[str, str], dict[str, Any]] = {}
+        self._local_ids: set[str] = set()
 
     # -- event logging -----------------------------------------------------
 
@@ -403,6 +482,14 @@ class OcppProbeServer:
                 await ws.close(1001, "probe shutting down")
             except Exception:  # noqa: BLE001
                 pass
+        for up in list(self._relay.values()):
+            try:
+                await up.close(1001, "probe shutting down")
+            except Exception:  # noqa: BLE001
+                pass
+        self._relay.clear()
+        self._relay_start.clear()
+        self._local_ids.clear()
         for task in list(self._tasks):
             if not task.done():
                 task.cancel()
@@ -450,12 +537,29 @@ class OcppProbeServer:
         self.connections.append(conn_event)
         self._record(conn_event)
         self.log(f"[ocpp] connect cp={cp_id} peer={ws.peer} path={ws.path}")
+
+        up: WebSocketConnection | None = None
+        pump: asyncio.Task[Any] | None = None
+        if self.relay_url:
+            up = await self._connect_relay(cp_id)
+            if up is not None:
+                self._relay[cp_id] = up
+                pump = asyncio.create_task(self._pump_cloud(cp_id, ws, up))
+                self._tasks.add(pump)
+                pump.add_done_callback(self._tasks.discard)
+                self.log(f"[ocpp] relay connected cp={cp_id} -> {self._relay_target(cp_id)}")
+            else:
+                self.log(f"[ocpp] relay unavailable cp={cp_id}; running local CSMS only")
+
         try:
             while True:
                 text = await ws.recv_text()
                 if text is None:
                     break
-                await self._handle_text(cp_id, ws, text)
+                if up is not None and not up.closed:
+                    await self._handle_text_relay(cp_id, ws, up, text)
+                else:
+                    await self._handle_text(cp_id, ws, text)
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001
@@ -468,6 +572,17 @@ class OcppProbeServer:
             )
             self.log(f"[ocpp] connection error cp={cp_id}: {type(exc).__name__}: {exc}")
         finally:
+            if pump is not None and not pump.done():
+                pump.cancel()
+            if up is not None:
+                self._relay.pop(cp_id, None)
+                try:
+                    await up.close()
+                except Exception:  # noqa: BLE001
+                    pass
+            self._relay_start = {
+                k: v for k, v in self._relay_start.items() if k[0] != cp_id
+            }
             self._active.discard(ws)
             if self._cp_by_id.get(cp_id) is ws:
                 self._cp_by_id.pop(cp_id, None)
@@ -543,6 +658,201 @@ class OcppProbeServer:
             self._resolve_pending(cp_id, unique_id, None, error)
         else:
             self._record({"type": "raw", "cp_id": cp_id, "text": text[:2000]})
+
+    # -- cloud relay -------------------------------------------------------
+
+    def _relay_target(self, cp_id: str) -> str:
+        base = (self.relay_url or "").rstrip("/")
+        return f"{base}/{quote(cp_id, safe='')}"
+
+    async def _connect_relay(self, cp_id: str) -> WebSocketConnection | None:
+        try:
+            return await connect_websocket(self._relay_target(cp_id))
+        except Exception as exc:  # noqa: BLE001
+            self.log(f"[ocpp] relay connect failed cp={cp_id}: {type(exc).__name__}: {exc}")
+            return None
+
+    async def _relay_send(self, ws: WebSocketConnection | None, text: str) -> None:
+        if ws is None or ws.closed:
+            return
+        try:
+            await ws.send_text(text)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _observe_call(self, cp_id: str, action: str, payload: dict[str, Any]) -> None:
+        """Update local state from a charger-initiated Call (relay mode)."""
+        cp = self._cp_state(cp_id)
+        if action == "BootNotification":
+            cp["boot"] = payload
+        elif action == "Heartbeat":
+            cp["last_heartbeat"] = _now_iso()
+        elif action == "StatusNotification":
+            connector = str(payload.get("connectorId", "0"))
+            cp["statuses"][connector] = {
+                "status": payload.get("status"),
+                "errorCode": payload.get("errorCode"),
+                "info": payload.get("info"),
+                "vendorId": payload.get("vendorId"),
+                "vendorErrorCode": payload.get("vendorErrorCode"),
+                "timestamp": payload.get("timestamp"),
+            }
+        elif action == "MeterValues":
+            cp["last_meter_values"] = payload
+        elif action == "ReportCurrent":
+            cp["current"] = payload.get("current")
+        elif action == "ReportChargingModeRequest":
+            cp["charging_mode"] = payload.get("chargingMode")
+        elif action == "ReportInitSnapshot":
+            cp["snapshot"] = payload
+            cp["charging_mode"] = payload.get("chargingMode")
+            cp["current"] = payload.get("setCurrent")
+            cp["plug_now"] = payload.get("plugNow")
+        elif action == "ReportChargeDelay":
+            cp["delay"] = payload.get("delayInTime")
+        elif action == "UploadCardInfo":
+            cp["cards"] = payload.get("cardList")
+
+    def _record_stop_txn(self, cp_id: str, payload: dict[str, Any]) -> None:
+        self._cp_state(cp_id)["transactions"].append(
+            {
+                "transactionId": payload.get("transactionId"),
+                "event": "StopTransaction",
+                "meterStop": payload.get("meterStop"),
+                "timestamp": payload.get("timestamp"),
+                "reason": payload.get("reason"),
+                "ts": _now_iso(),
+            }
+        )
+
+    async def _handle_text_relay(
+        self, cp_id: str, ws: WebSocketConnection, up: WebSocketConnection, text: str
+    ) -> None:
+        try:
+            msg, _ = json.JSONDecoder().raw_decode(text)
+        except json.JSONDecodeError:
+            self._record({"type": "raw", "cp_id": cp_id, "text": text[:2000]})
+            await self._relay_send(up, text)
+            return
+        if not isinstance(msg, list) or len(msg) < 3:
+            self._record({"type": "raw", "cp_id": cp_id, "text": text[:2000]})
+            await self._relay_send(up, text)
+            return
+        msg_type = msg[0]
+        if msg_type == 2 and len(msg) >= 4:
+            unique_id = str(msg[1])
+            action = str(msg[2])
+            payload = msg[3] if isinstance(msg[3], dict) else {}
+            self._call_event(cp_id, "in", "call", unique_id, action, payload)
+            self._log_call(cp_id, "in", action, payload)
+            self._observe_call(cp_id, action, payload)
+            if action == "StartTransaction":
+                self._relay_start[(cp_id, unique_id)] = payload
+            elif action == "StopTransaction":
+                self._record_stop_txn(cp_id, payload)
+            await self._relay_send(up, text)
+        elif msg_type == 3 and len(msg) >= 3:
+            unique_id = str(msg[1])
+            payload = msg[2] if isinstance(msg[2], dict) else {}
+            if unique_id in self._local_ids:
+                action = self._pending_actions.get((cp_id, unique_id))
+                self._call_event(cp_id, "in", "callresult", unique_id, action, payload)
+                self._resolve_pending(cp_id, unique_id, payload, None)
+            else:
+                self._call_event(cp_id, "in", "callresult", unique_id, None, payload)
+                await self._relay_send(up, text)
+        elif msg_type == 4 and len(msg) >= 3:
+            unique_id = str(msg[1])
+            error = {
+                "errorCode": msg[2],
+                "errorDescription": msg[3] if len(msg) > 3 else "",
+                "errorDetails": msg[4] if len(msg) > 4 else {},
+            }
+            if unique_id in self._local_ids:
+                action = self._pending_actions.get((cp_id, unique_id))
+                self._call_event(cp_id, "in", "callerror", unique_id, action, error)
+                self._resolve_pending(cp_id, unique_id, None, error)
+            else:
+                self._call_event(cp_id, "in", "callerror", unique_id, None, error)
+                await self._relay_send(up, text)
+        else:
+            self._record({"type": "raw", "cp_id": cp_id, "text": text[:2000]})
+            await self._relay_send(up, text)
+
+    async def _handle_cloud_text(
+        self, cp_id: str, ws: WebSocketConnection, up: WebSocketConnection, text: str
+    ) -> None:
+        try:
+            msg, _ = json.JSONDecoder().raw_decode(text)
+        except json.JSONDecodeError:
+            await self._relay_send(ws, text)
+            return
+        if not isinstance(msg, list) or len(msg) < 3:
+            await self._relay_send(ws, text)
+            return
+        msg_type = msg[0]
+        if msg_type == 2 and len(msg) >= 4:
+            unique_id = str(msg[1])
+            action = str(msg[2])
+            payload = msg[3] if isinstance(msg[3], dict) else {}
+            self._call_event(cp_id, "out", "call", unique_id, action, payload)
+            self._log_call(cp_id, "out", action, payload)
+        elif msg_type == 3 and len(msg) >= 3:
+            unique_id = str(msg[1])
+            result = msg[2] if isinstance(msg[2], dict) else {}
+            self._call_event(cp_id, "out", "callresult", unique_id, None, result)
+            key = (cp_id, unique_id)
+            if key in self._relay_start:
+                payload = self._relay_start.pop(key)
+                txid = result.get("transactionId")
+                if txid is not None:
+                    self._cp_state(cp_id)["transactions"].append(
+                        {
+                            "transactionId": txid,
+                            "event": "StartTransaction",
+                            "connectorId": payload.get("connectorId"),
+                            "idTag": payload.get("idTag"),
+                            "meterStart": payload.get("meterStart"),
+                            "timestamp": payload.get("timestamp"),
+                            "reservationId": payload.get("reservationId"),
+                            "ts": _now_iso(),
+                        }
+                    )
+        elif msg_type == 4 and len(msg) >= 3:
+            unique_id = str(msg[1])
+            self._call_event(
+                cp_id,
+                "out",
+                "callerror",
+                unique_id,
+                None,
+                {
+                    "errorCode": msg[2],
+                    "errorDescription": msg[3] if len(msg) > 3 else "",
+                    "errorDetails": msg[4] if len(msg) > 4 else {},
+                },
+            )
+        await self._relay_send(ws, text)
+
+    async def _pump_cloud(
+        self, cp_id: str, ws: WebSocketConnection, up: WebSocketConnection
+    ) -> None:
+        try:
+            while True:
+                text = await up.recv_text()
+                if text is None:
+                    break
+                await self._handle_cloud_text(cp_id, ws, up, text)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            self._record(
+                {"type": "error", "cp_id": cp_id, "error": f"relay: {type(exc).__name__}: {exc}"}
+            )
+            self.log(f"[ocpp] relay read error cp={cp_id}: {type(exc).__name__}: {exc}")
+        finally:
+            up.closed = True
+            self.log(f"[ocpp] relay closed cp={cp_id}")
 
     def _log_call(
         self, cp_id: str, direction: str, action: str, payload: dict[str, Any]
@@ -712,6 +1022,7 @@ class OcppProbeServer:
         timeout: float | None = None,
     ) -> dict[str, Any]:
         unique_id = self._next_id()
+        self._local_ids.add(unique_id)
         loop = asyncio.get_running_loop()
         fut: asyncio.Future[Any] = loop.create_future()
         self._pending[(cp_id, unique_id)] = fut

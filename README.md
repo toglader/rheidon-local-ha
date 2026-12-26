@@ -1,6 +1,6 @@
 # Rheidon WB500-11K — Local control via OCPP (Home Assistant)
 
-> **Version 0.5.7**
+> **Version 0.5.8**
 
 A **fully local** Home Assistant integration for the Rheidon WB500-11K / WB500-11K-C-EU
 wallbox — no Rheidon cloud, no Bluetooth.
@@ -67,9 +67,9 @@ OpenWrt traffic rule), then power-cycle the charger.
 
 ### Change the CSMS later
 
-Only one CSMS is active at a time. While the charger is pointed at Home Assistant, the
-Rheidon cloud shows it as offline and cloud-only features (including cloud firmware
-checks/updates) are unavailable.
+Only one CSMS is active at a time. If the charger is pointed only at Home Assistant, the
+Rheidon cloud shows it as offline and cloud-only features are unavailable — unless you
+enable the [cloud relay](#cloud-relay---also-control-from-the-app) below.
 
 Use the script to inspect or change the target (run from the repo root):
 
@@ -108,6 +108,37 @@ python3 scripts/rheidon_csms.py reset --dry-run
 In all cases the CSMS listen port must be reachable from the charger. For **Docker**,
 publish it, e.g. `-p 7073:7073`.
 
+## Cloud relay — also control from the app
+
+By default the charger is controlled only by Home Assistant. You can optionally **relay**
+its OCPP connection to the Rheidon cloud, so the charger also appears in the Rheidon+ app
+and can be started/stopped, current- and mode-set from there — while still connected
+locally:
+
+- Home Assistant acts as a transparent OCPP proxy: it opens an outbound WebSocket to the
+  vendor CSMS and forwards the charger's frames in both directions.
+- The Rheidon cloud stays the authoritative CSMS (it answers the charger and tracks
+  sessions/billing). Home Assistant observes the traffic to build its entities and injects
+  its own control commands (start/stop, current, mode) directly.
+- If the cloud is unreachable when the charger connects, the integration falls back to a
+  standalone local CSMS for that session.
+
+Enable it in **Settings → Devices & services → Rheidon Local → ⋮ → Configure → Cloud
+relay**: toggle **Relay to cloud** and confirm the **Cloud CSMS URL** (default
+`ws://8.211.24.170:7073/ws/CentralSystemService`, the vendor cloud; the charger's device id
+is appended automatically). The change applies immediately — the charger reconnects by
+itself, or power-cycle it to speed it up.
+
+Notes:
+
+- With relay on, RFID authorization and session tracking are handled by the Rheidon cloud
+  (the local "accept all cards" behaviour is bypassed). Register your cards in the app if
+  you need specific authorization.
+- Local and app commands can both change current/mode; the last one wins. Avoid scheduling
+  conflicting changes at the same time.
+- Cloud firmware checks/updates need the charger to be reachable by the cloud; the relay
+  provides that path (the charger shows online in the app again).
+
 ## 2. Install
 
 HACS → ⋮ → Custom repositories → `https://github.com/toglader/rheidon-local-ha`
@@ -121,6 +152,8 @@ Settings → Devices & services → Add integration → **"Rheidon Local (OCPP)"
 - **Port** — the CSMS listen port (default `7073`).
 - **idTag** — an RFID id for start (optional). Leave empty to auto-use the first card
   reported by the charger, or pick one at runtime with the **RFID tag** select entity.
+- **Relay to cloud** — optional; proxies the connection to the Rheidon cloud so the app can
+  also control the charger (see [Cloud relay](#cloud-relay---also-control-from-the-app)).
 
 ## Entities
 
@@ -137,6 +170,9 @@ Settings → Devices & services → Add integration → **"Rheidon Local (OCPP)"
 All RFID cards are accepted — the local CSMS authorizes any tag presented to the
 charger (no whitelist). The **RFID tag** select only controls which tag is used for
 *remote* start (HA-initiated); it does not restrict which physical cards work.
+
+When [cloud relay](#cloud-relay---also-control-from-the-app) is enabled, authorization is
+instead handled by the Rheidon cloud.
 
 ## Charging schedules
 
