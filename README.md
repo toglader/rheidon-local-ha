@@ -1,6 +1,6 @@
 # Rheidon WB500-11K — Local control via OCPP (Home Assistant)
 
-> **Version 0.5.8**
+> **Version 0.5.9**
 
 A **fully local** Home Assistant integration for the Rheidon WB500-11K / WB500-11K-C-EU
 wallbox — no Rheidon cloud, no Bluetooth.
@@ -48,6 +48,9 @@ python3 scripts/rheidon_csms.py set --host <ha-ip> --port 7073
 - `<ha-ip>` must be reachable from the charger (same LAN / subnet).
 - The charger must be **online with the Rheidon cloud** when you run it; the new address
   applies on its next (re)connect — power-cycle it afterwards if it doesn't pick it up.
+- If `set` finishes with `saved serverUrl: None` (or empty), the cloud did not persist the
+  override — your charger revision does not support cloud-side repointing, so use
+  **Option B** (DNAT) instead.
 - With several devices, pass `--dev-id <devId>` or `--device-no <deviceNo>` **before** the
   subcommand, e.g. `python3 scripts/rheidon_csms.py --dev-id <devId> status`.
 

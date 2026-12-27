@@ -4,9 +4,12 @@
 The WB500-11K charge point dials the vendor CSMS at ``ws://8.211.24.170:7073``
 (path ``/ws/CentralSystemService/<deviceNo>``) by default.  For fully local
 control you can instead point it at your own OCPP CSMS (for example the Rheidon
-Local Home Assistant integration) — no router NAT/DNAT required.  This script
-does that one-time repoint through the official cloud, and can restore the
-vendor default.
+Local Home Assistant integration).  This script does that repoint through the
+official cloud, and can restore the vendor default.
+
+Not every charger revision persists a cloud-side OCPP server URL: if ``set``
+finishes with ``saved serverUrl: None`` (or empty), the cloud did not accept the
+change and you must use a router DNAT/DNS redirect instead.
 
 Usage:
     python3 scripts/rheidon_csms.py status
@@ -27,6 +30,7 @@ import json
 import os
 import sys
 import termios
+import time
 import urllib.parse
 import urllib.request
 
@@ -195,7 +199,7 @@ def set_server_url(token: str, dev_id: str, url: str) -> None:
     request(
         "POST",
         PATH_OCPP_SET_URL,
-        {"devId": dev_id, "serverUrl": url, "userAccount": None, "loginPassword": ""},
+        {"devId": dev_id, "serverUrl": url, "userAccount": "", "loginPassword": ""},
         token=token,
     )
 
@@ -292,13 +296,26 @@ def cmd_set(args) -> int:
     if not args.dry_run:
         set_server_url(token, dev_id, url)
         set_enable(token, dev_id, True)
+        time.sleep(1.0)
         cfg = get_config(token, dev_id)
-        print(f"  saved   serverUrl: {cfg.get('ocppServerUrl')}")
+        saved = cfg.get("ocppServerUrl")
+        print(f"  saved   serverUrl: {saved}")
         print(f"  ocppEnable: {cfg.get('ocppEnable')}")
-        print(
-            "  ✔ done — power-cycle the charger (or wait for it to reconnect) and it will "
-            "dial your CSMS instead of the vendor."
-        )
+        if not saved or not str(saved).strip():
+            print(
+                "  ⚠ the cloud did NOT persist the server URL (ocppServerUrl is still empty).",
+                file=sys.stderr,
+            )
+            print(
+                "  ⚠ your charger model may not support cloud-side CSMS repointing; "
+                "use the router DNAT/DNS redirect method instead.",
+                file=sys.stderr,
+            )
+        else:
+            print(
+                "  ✔ done — power-cycle the charger (or wait for it to reconnect) and it will "
+                "dial your CSMS instead of the vendor."
+            )
     else:
         print("  (dry run — nothing changed)")
     return 0
