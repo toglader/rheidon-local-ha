@@ -1,6 +1,6 @@
 # Rheidon WB500-11K — Local control via OCPP (Home Assistant)
 
-> **Version 0.5.10**
+> **Version 0.5.11**
 
 A **fully local** Home Assistant integration for the Rheidon WB500-11K / WB500-11K-C-EU
 wallbox — no Rheidon cloud, no Bluetooth.
@@ -19,6 +19,9 @@ control.
 ## What it does
 
 - **Monitor** — per-phase voltage/current/power/energy, total energy (kWh), status.
+- **AC500 monitor** — when a Bluetti AC500 (or compatible) battery/inverter is paired,
+  its per-phase voltage/current/power, total power, status and PWM are exposed too
+  (custom `AC500MeterValues` / `ReportAC500Status` actions).
 - **Start / Stop** — `RemoteStartTransaction` / `RemoteStopTransaction`.
 - **Set current** — custom `SetCurrent {connectorId, current}` (6–16 A).
 - **Set mode** — custom `SetChargingModeRequest {connectorId, chargingMode}`
@@ -173,11 +176,15 @@ Settings → Devices & services → Add integration → **"Rheidon Local (OCPP)"
 
 | Domain | Entities |
 | --- | --- |
-| `binary_sensor` | Connected, Charging |
-| `sensor` | Voltage L1/L2/L3, Current L1/L2/L3, Power L1/L2/L3, Power, Energy (kWh), Status, Charge current, RFID cards |
+| `binary_sensor` | Connected, Charging, AC500 status, AC500 paired |
+| `sensor` | Voltage L1/L2/L3, Current L1/L2/L3, Power L1/L2/L3, Power, Energy (kWh), Status, Charge current, RFID cards, AC500 Voltage L1/L2/L3, AC500 Current L1/L2/L3, AC500 Power L1/L2/L3, AC500 Power, AC500 PWM |
 | `number` | Charge current (6–16 A) |
 | `select` | Charge mode (ECO / MAX / Manual / Plug Now), RFID tag |
 | `button` | Start charging, Stop charging |
+
+The **AC500** entities appear when a battery/inverter is paired to the charger; they read
+the charger's custom `AC500MeterValues` reports (per-phase voltage/current/power, plus the
+`CP_PWM` control value), `ReportAC500Status`, and the `ac500*` fields of `ReportInitSnapshot`.
 
 ## Authorization
 
@@ -256,3 +263,5 @@ The custom actions the local integration relies on (and their direction):
 | charger → CSMS | `ReportInitSnapshot` | `{chargingMode, setCurrent, plugNow, cableMaxCurrent, …}` |
 | charger → CSMS | `ReportChargeDelay` | `{delayInTime}` |
 | charger → CSMS | `UploadCardInfo` | `{cardList}` |
+| charger → CSMS | `AC500MeterValues` | `{meterValue: [{sampledValue: […per-phase V/A/W…], CP_PWM}]}` |
+| charger → CSMS | `ReportAC500Status` | `{connectorId, status}` |

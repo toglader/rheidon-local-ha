@@ -20,6 +20,8 @@ The custom actions it was built to reveal (and which the local integration uses)
                       ReportInitSnapshot          {chargingMode, setCurrent, plugNow, cableMaxCurrent, ...}
                       ReportChargeDelay           {delayInTime}
                       UploadCardInfo              {cardList}
+                      AC500MeterValues            {meterValue: [{sampledValue: [...V/A/W per phase], CP_PWM}]}
+                      ReportAC500Status           {connectorId, status}
 
 Usage
 -----

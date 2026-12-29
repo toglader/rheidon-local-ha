@@ -125,6 +125,39 @@
       },
       "cards": {
         "name": "RFID cards"
+      },
+      "ac500_voltage_l1": {
+        "name": "AC500 Voltage L1"
+      },
+      "ac500_voltage_l2": {
+        "name": "AC500 Voltage L2"
+      },
+      "ac500_voltage_l3": {
+        "name": "AC500 Voltage L3"
+      },
+      "ac500_current_l1": {
+        "name": "AC500 Current L1"
+      },
+      "ac500_current_l2": {
+        "name": "AC500 Current L2"
+      },
+      "ac500_current_l3": {
+        "name": "AC500 Current L3"
+      },
+      "ac500_power_l1": {
+        "name": "AC500 Power L1"
+      },
+      "ac500_power_l2": {
+        "name": "AC500 Power L2"
+      },
+      "ac500_power_l3": {
+        "name": "AC500 Power L3"
+      },
+      "ac500_power": {
+        "name": "AC500 Power"
+      },
+      "ac500_pwm": {
+        "name": "AC500 PWM"
       }
     },
     "binary_sensor": {
@@ -133,6 +166,12 @@
       },
       "charging": {
         "name": "Charging"
+      },
+      "ac500_status": {
+        "name": "AC500 status"
+      },
+      "ac500_pair": {
+        "name": "AC500 paired"
       }
     },
     "number": {

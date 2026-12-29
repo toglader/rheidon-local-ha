@@ -756,6 +756,8 @@ class OcppProbeServer:
             }
         elif action == "MeterValues":
             cp["last_meter_values"] = payload
+        elif action == "AC500MeterValues":
+            cp["ac500_meter_values"] = payload
         elif action == "ReportCurrent":
             cp["current"] = payload.get("current")
         elif action == "ReportChargingModeRequest":
@@ -769,6 +771,8 @@ class OcppProbeServer:
             cp["delay"] = payload.get("delayInTime")
         elif action == "UploadCardInfo":
             cp["cards"] = payload.get("cardList")
+        elif action == "ReportAC500Status":
+            cp["ac500_status"] = payload.get("status")
 
     def _record_stop_txn(self, cp_id: str, payload: dict[str, Any]) -> None:
         txs = self._cp_state(cp_id)["transactions"]
@@ -1027,6 +1031,10 @@ class OcppProbeServer:
         if action == "MeterValues":
             cp["last_meter_values"] = payload
             return {}, None
+        if action == "AC500MeterValues":
+            # Per-phase voltage/current/power of the paired AC500 battery/inverter.
+            cp["ac500_meter_values"] = payload
+            return {}, None
         if action == "DataTransfer":
             return {"status": "Accepted"}, None
         if action in (
@@ -1051,6 +1059,8 @@ class OcppProbeServer:
             cp["delay"] = payload.get("delayInTime")
         elif action == "UploadCardInfo":
             cp["cards"] = payload.get("cardList")
+        elif action == "ReportAC500Status":
+            cp["ac500_status"] = payload.get("status")
         # Custom Rheidon report messages (charger -> CSMS) expect {"status": "Accepted"}.
         if action.startswith("Report") or action.startswith("Upload"):
             return {"status": "Accepted"}, None
