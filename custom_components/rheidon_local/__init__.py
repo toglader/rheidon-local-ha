@@ -8,7 +8,14 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 
-from .const import CONF_PORT, CONF_RELAY, CONF_RELAY_URL, DEFAULT_RELAY_URL, DOMAIN
+from .const import (
+    CONF_CHARGER_IP,
+    CONF_PORT,
+    CONF_RELAY,
+    CONF_RELAY_URL,
+    DEFAULT_RELAY_URL,
+    DOMAIN,
+)
 from .coordinator import RheidonLocalCoordinator
 from .csms import OcppProbeServer
 from .scheduler import run_scheduler
@@ -29,12 +36,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     relay_enabled = bool(entry.options.get(CONF_RELAY, False))
     relay_url = (entry.options.get(CONF_RELAY_URL) or "").strip() or DEFAULT_RELAY_URL
+    allowed_ip = (entry.data.get(CONF_CHARGER_IP) or "").strip() or None
 
     csms = OcppProbeServer(
         host="0.0.0.0",
         port=port,
         log=lambda msg: _LOGGER.debug("%s", msg),
         relay_url=relay_url if relay_enabled else None,
+        allowed_ip=allowed_ip,
     )
     await csms.start()
 
@@ -64,18 +73,23 @@ async def async_update_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     relay_enabled = bool(entry.options.get(CONF_RELAY, False))
     relay_url = (entry.options.get(CONF_RELAY_URL) or "").strip() or DEFAULT_RELAY_URL
     new_relay = relay_url if relay_enabled else None
+    allowed_ip = (entry.data.get(CONF_CHARGER_IP) or "").strip() or None
 
     csms = data["csms"]
-    if port == csms.port and new_relay == csms.relay_url:
+    if port == csms.port and new_relay == csms.relay_url and allowed_ip == csms.allowed_ip:
         return
 
-    _LOGGER.debug("CSMS settings changed; restarting listener (relay=%r)", new_relay)
+    _LOGGER.debug(
+        "CSMS settings changed; restarting listener (relay=%r, allowed_ip=%r)",
+        new_relay, allowed_ip,
+    )
     await csms.stop()
     new_csms = OcppProbeServer(
         host="0.0.0.0",
         port=port,
         log=lambda msg: _LOGGER.debug("%s", msg),
         relay_url=new_relay,
+        allowed_ip=allowed_ip,
     )
     await new_csms.start()
     data["csms"] = new_csms

@@ -53,8 +53,13 @@ class RheidonLocalCoordinator(DataUpdateCoordinator):
 
     @property
     def cp_id(self) -> str | None:
-        cps = self.csms.list_charge_points()
-        return cps[0] if cps else None
+        # Prefer a live connection; fall back to any charge point we have seen
+        # so entities keep their identity while the charger is offline.
+        live = self.csms.connected_charge_points()
+        if live:
+            return live[0]
+        known = self.csms.list_charge_points()
+        return known[0] if known else None
 
     @property
     def cards(self) -> list[str]:
@@ -73,6 +78,7 @@ class RheidonLocalCoordinator(DataUpdateCoordinator):
         cp_id = self.cp_id
         if cp_id is None:
             return {"connected": False, "cp_id": None}
+        connected = self.csms.is_connected(cp_id)
         state = self.csms.get_state(cp_id)
         meter = flatten_meter_values(state.get("last_meter_values"))
 
@@ -94,7 +100,7 @@ class RheidonLocalCoordinator(DataUpdateCoordinator):
                 break
 
         result: dict[str, Any] = {
-            "connected": True,
+            "connected": connected,
             "cp_id": cp_id,
             "boot": state.get("boot") or {},
             "status": status,

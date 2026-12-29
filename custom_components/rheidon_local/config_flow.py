@@ -12,6 +12,7 @@ from homeassistant.helpers import selector
 
 from .const import (
     CHARGE_MODES,
+    CONF_CHARGER_IP,
     CONF_ID_TAG,
     CONF_PORT,
     CONF_RELAY,
@@ -19,6 +20,7 @@ from .const import (
     CONF_SCHEDULES,
     CURRENT_MAX,
     CURRENT_MIN,
+    DEFAULT_CHARGER_IP,
     DEFAULT_ID_TAG,
     DEFAULT_PORT,
     DEFAULT_RELAY_URL,
@@ -86,15 +88,18 @@ def _schedule_label(schedule: dict[str, Any], index: int) -> str:
 
 def _schedule_schema(defaults: dict[str, Any] | None = None) -> vol.Schema:
     defaults = defaults or {}
+    start = _to_time_default(defaults.get("start"))
+    stop = _to_time_default(defaults.get("stop"))
+    current = defaults.get("current")
     return vol.Schema(
         {
             vol.Optional("name", default=defaults.get("name", "")): str,
             vol.Required("enabled", default=bool(defaults.get("enabled", True))): bool,
             vol.Optional(
-                "start", default=_to_time_default(defaults.get("start"))
+                "start", description={"suggested_value": start} if start else None
             ): selector.TimeSelector(),
             vol.Optional(
-                "stop", default=_to_time_default(defaults.get("stop"))
+                "stop", description={"suggested_value": stop} if stop else None
             ): selector.TimeSelector(),
             vol.Required(
                 "days", default=[str(d) for d in defaults.get("days", [])]
@@ -107,7 +112,10 @@ def _schedule_schema(defaults: dict[str, Any] | None = None) -> vol.Schema:
             vol.Required("mode", default=defaults.get("mode", "")): selector.SelectSelector(
                 selector.SelectSelectorConfig(options=_mode_options())
             ),
-            vol.Optional("current", default=defaults.get("current")): selector.NumberSelector(
+            vol.Optional(
+                "current",
+                description={"suggested_value": current} if current is not None else None,
+            ): selector.NumberSelector(
                 selector.NumberSelectorConfig(
                     min=CURRENT_MIN, max=CURRENT_MAX, step=1, mode="box",
                     unit_of_measurement="A",
@@ -133,6 +141,7 @@ class RheidonLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             port = int(user_input[CONF_PORT])
             id_tag = (user_input.get(CONF_ID_TAG) or "").strip()
+            charger_ip = (user_input.get(CONF_CHARGER_IP) or "").strip()
             if not 1 <= port <= 65535:
                 errors["base"] = "invalid_port"
             else:
@@ -140,7 +149,11 @@ class RheidonLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 relay_url = (user_input.get(CONF_RELAY_URL) or "").strip() or DEFAULT_RELAY_URL
                 return self.async_create_entry(
                     title=f"Rheidon Local (port {port})",
-                    data={CONF_PORT: port, CONF_ID_TAG: id_tag},
+                    data={
+                        CONF_PORT: port,
+                        CONF_ID_TAG: id_tag,
+                        CONF_CHARGER_IP: charger_ip,
+                    },
                     options={
                         CONF_SCHEDULES: [],
                         CONF_RELAY: relay_enabled,
@@ -156,6 +169,7 @@ class RheidonLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         vol.Coerce(int), vol.Range(min=1, max=65535)
                     ),
                     vol.Required(CONF_ID_TAG, default=DEFAULT_ID_TAG): str,
+                    vol.Optional(CONF_CHARGER_IP, default=DEFAULT_CHARGER_IP): str,
                     vol.Required(CONF_RELAY, default=False): bool,
                     vol.Optional(CONF_RELAY_URL, default=DEFAULT_RELAY_URL): str,
                 }

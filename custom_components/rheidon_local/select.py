@@ -49,12 +49,14 @@ class RheidonLocalChargeModeSelect(RheidonLocalEntity, SelectEntity):
                 {"connectorId": 1, "chargingMode": option},
             )
             if option == "MAX":
-                # Mirror the app: selecting MAX also sets current to the cable max.
+                # Mirror the app: selecting MAX also sets current to the cable max,
+                # but only when the charger actually reported cableMaxCurrent.
                 snapshot = self.data.get("snapshot") or {}
-                max_current = int(snapshot.get("cableMaxCurrent") or 16)
-                await self.send_command(
-                    "SetCurrent", {"connectorId": 1, "current": max_current}
-                )
+                raw_max = snapshot.get("cableMaxCurrent")
+                if raw_max is not None:
+                    await self.send_command(
+                        "SetCurrent", {"connectorId": 1, "current": int(raw_max)}
+                    )
         except HomeAssistantError:
             raise
         except Exception as exc:  # noqa: BLE001

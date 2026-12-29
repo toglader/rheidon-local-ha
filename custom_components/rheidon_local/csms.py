@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import ipaddress
 import json
 import os
 import ssl
@@ -31,6 +32,13 @@ from urllib.parse import quote, unquote, urlsplit
 
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 MAX_HTTP_HEADER = 65536
+
+# Bounds for the in-memory log so a long-running integration cannot grow
+# without limit (every OCPP frame would otherwise be kept forever).
+MAX_EVENTS = 2000
+MAX_CONNECTIONS = 200
+MAX_TRANSACTIONS = 100
+MAX_COMMANDS = 100
 
 
 def _now_iso() -> str:
@@ -357,6 +365,33 @@ def charge_point_id_from_path(path: str) -> str:
     return unquote(segments[-1]) if segments else "unknown"
 
 
+def _peer_ip(peer: str) -> str:
+    """Extract the bare IP address from a ``"host:port"`` peer string."""
+    if not peer:
+        return ""
+    if peer.startswith("["):  # IPv6 "[::1]:8080"
+        end = peer.find("]")
+        return peer[1:end] if end != -1 else peer
+    if peer.count(":") == 1:  # IPv4 "1.2.3.4:5678"
+        return peer.rsplit(":", 1)[0]
+    return peer  # hostname or bare IPv6
+
+
+def _normalize_ip(value: str) -> str:
+    """Normalise an IP for comparison (handles leading zeros, IPv6 forms)."""
+    value = (value or "").strip()
+    try:
+        return str(ipaddress.ip_address(value))
+    except ValueError:
+        return value
+
+
+def _cap(items: list[Any], maxlen: int) -> None:
+    """Trim a list in place to keep at most ``maxlen`` newest entries."""
+    if len(items) > maxlen:
+        del items[: len(items) - maxlen]
+
+
 class OcppProbeServer:
     """OCPP 1.6J listener for field verification."""
 
@@ -375,6 +410,7 @@ class OcppProbeServer:
         boot_interval: int = 30,
         command_timeout: float = 8.0,
         relay_url: str | None = None,
+        allowed_ip: str | None = None,
     ) -> None:
         self.host = host
         self.port = port
@@ -389,6 +425,7 @@ class OcppProbeServer:
         self.boot_interval = boot_interval
         self.command_timeout = command_timeout
         self.relay_url = relay_url
+        self.allowed_ip = allowed_ip
 
         self.events: list[dict[str, Any]] = []
         self.connections: list[dict[str, Any]] = []
@@ -400,6 +437,7 @@ class OcppProbeServer:
         self._pending: dict[tuple[str, str], asyncio.Future[Any]] = {}
         self._pending_actions: dict[tuple[str, str], str] = {}
         self._cp_by_id: dict[str, WebSocketConnection] = {}
+        self._known_ids: set[str] = set()
         self._boot_done: set[str] = set()
         self._next_message_id = 0
         self._next_transaction_id = 1001
@@ -413,6 +451,7 @@ class OcppProbeServer:
     def _record(self, event: dict[str, Any]) -> None:
         event.setdefault("ts", _now_iso())
         self.events.append(event)
+        _cap(self.events, MAX_EVENTS)
 
     def _call_event(
         self,
@@ -471,12 +510,9 @@ class OcppProbeServer:
             return
         self._closed = True
         self._stop_event.set()
-        if self._server is not None:
-            self._server.close()
-            try:
-                await self._server.wait_closed()
-            except Exception:  # noqa: BLE001
-                pass
+        # Close client and relay connections first: since Python 3.12
+        # server.wait_closed() waits for open connections to finish, closing
+        # them first lets the listener shut down without hanging.
         for ws in list(self._active):
             try:
                 await ws.close(1001, "probe shutting down")
@@ -490,6 +526,13 @@ class OcppProbeServer:
         self._relay.clear()
         self._relay_start.clear()
         self._local_ids.clear()
+        self._known_ids.clear()
+        if self._server is not None:
+            self._server.close()
+            try:
+                await self._server.wait_closed()
+            except Exception:  # noqa: BLE001
+                pass
         for task in list(self._tasks):
             if not task.done():
                 task.cancel()
@@ -525,8 +568,18 @@ class OcppProbeServer:
         if ws is None:
             return
         cp_id = charge_point_id_from_path(ws.path)
+        if self.allowed_ip:
+            peer_ip = _peer_ip(ws.peer)
+            if _normalize_ip(peer_ip) != _normalize_ip(self.allowed_ip):
+                self.log(
+                    f"[ocpp] rejecting connection cp={cp_id} peer={ws.peer} "
+                    f"(allowed ip={self.allowed_ip})"
+                )
+                await ws.close(1008, "unauthorized peer")
+                return
         self._active.add(ws)
         self._cp_by_id[cp_id] = ws
+        self._known_ids.add(cp_id)
         conn_event = {
             "type": "connection",
             "cp_id": cp_id,
@@ -535,6 +588,7 @@ class OcppProbeServer:
             "subprotocol": ws.headers.get("sec-websocket-protocol"),
         }
         self.connections.append(conn_event)
+        _cap(self.connections, MAX_CONNECTIONS)
         self._record(conn_event)
         self.log(f"[ocpp] connect cp={cp_id} peer={ws.peer} path={ws.path}")
 
@@ -586,6 +640,9 @@ class OcppProbeServer:
             self._active.discard(ws)
             if self._cp_by_id.get(cp_id) is ws:
                 self._cp_by_id.pop(cp_id, None)
+            # Drop the charge point state so stale values are not reported as
+            # if the charger were still connected.
+            self.state["charge_points"].pop(cp_id, None)
             self._record(
                 {"type": "disconnect", "cp_id": cp_id, "peer": ws.peer, "path": ws.path}
             )
@@ -714,7 +771,8 @@ class OcppProbeServer:
             cp["cards"] = payload.get("cardList")
 
     def _record_stop_txn(self, cp_id: str, payload: dict[str, Any]) -> None:
-        self._cp_state(cp_id)["transactions"].append(
+        txs = self._cp_state(cp_id)["transactions"]
+        txs.append(
             {
                 "transactionId": payload.get("transactionId"),
                 "event": "StopTransaction",
@@ -724,6 +782,7 @@ class OcppProbeServer:
                 "ts": _now_iso(),
             }
         )
+        _cap(txs, MAX_TRANSACTIONS)
 
     async def _handle_text_relay(
         self, cp_id: str, ws: WebSocketConnection, up: WebSocketConnection, text: str
@@ -806,7 +865,8 @@ class OcppProbeServer:
                 payload = self._relay_start.pop(key)
                 txid = result.get("transactionId")
                 if txid is not None:
-                    self._cp_state(cp_id)["transactions"].append(
+                    txs = self._cp_state(cp_id)["transactions"]
+                    txs.append(
                         {
                             "transactionId": txid,
                             "event": "StartTransaction",
@@ -818,6 +878,7 @@ class OcppProbeServer:
                             "ts": _now_iso(),
                         }
                     )
+                    _cap(txs, MAX_TRANSACTIONS)
         elif msg_type == 4 and len(msg) >= 3:
             unique_id = str(msg[1])
             self._call_event(
@@ -934,7 +995,8 @@ class OcppProbeServer:
         if action == "StartTransaction":
             txid = self._next_transaction_id
             self._next_transaction_id += 1
-            cp["transactions"].append(
+            txs = cp["transactions"]
+            txs.append(
                 {
                     "transactionId": txid,
                     "event": "StartTransaction",
@@ -946,9 +1008,11 @@ class OcppProbeServer:
                     "ts": now,
                 }
             )
+            _cap(txs, MAX_TRANSACTIONS)
             return {"transactionId": txid, "idTagInfo": {"status": "Accepted"}}, None
         if action == "StopTransaction":
-            cp["transactions"].append(
+            txs = cp["transactions"]
+            txs.append(
                 {
                     "transactionId": payload.get("transactionId"),
                     "event": "StopTransaction",
@@ -958,6 +1022,7 @@ class OcppProbeServer:
                     "ts": now,
                 }
             )
+            _cap(txs, MAX_TRANSACTIONS)
             return {"idTagInfo": {"status": "Accepted"}}, None
         if action == "MeterValues":
             cp["last_meter_values"] = payload
@@ -1047,9 +1112,11 @@ class OcppProbeServer:
                 }
             )
             self.log(f"[ocpp] {action} cp={cp_id} timed out")
-        self._cp_state(cp_id)["commands"].append(
+        cmds = self._cp_state(cp_id)["commands"]
+        cmds.append(
             {"action": action, "unique_id": unique_id, "request": payload, "result": result}
         )
+        _cap(cmds, MAX_COMMANDS)
         if isinstance(result, dict) and "error" in result:
             self.log(f"[ocpp] <- {action} cp={cp_id} error={result['error']}")
         else:
@@ -1176,8 +1243,17 @@ class OcppProbeServer:
     # -- public API for the Home Assistant integration ---------------------
 
     def list_charge_points(self) -> list[str]:
-        """Return the ids of charge points that have reported in."""
-        return list(self.state.get("charge_points", {}).keys())
+        """Return the ids of charge points that have ever reported in."""
+        return list(self._known_ids)
+
+    def connected_charge_points(self) -> list[str]:
+        """Return the ids of charge points with a live WebSocket connection."""
+        return [cp for cp, ws in self._cp_by_id.items() if not ws.closed]
+
+    def is_connected(self, cp_id: str) -> bool:
+        """Return True when the given charge point has a live connection."""
+        ws = self._cp_by_id.get(cp_id)
+        return ws is not None and not ws.closed
 
     def get_state(self, cp_id: str) -> dict[str, Any]:
         """Return the merged state dict for a charge point."""

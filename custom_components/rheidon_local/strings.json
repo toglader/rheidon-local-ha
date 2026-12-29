@@ -7,6 +7,7 @@
         "data": {
           "port": "CSMS listen port",
           "id_tag": "RFID idTag (optional; empty = use the first card reported by the charger)",
+          "charger_ip": "Charger IP address (optional; only this peer is accepted)",
           "relay_enabled": "Relay to cloud (also control from the app)",
           "relay_url": "Cloud CSMS URL"
         }

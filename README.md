@@ -1,6 +1,6 @@
 # Rheidon WB500-11K — Local control via OCPP (Home Assistant)
 
-> **Version 0.5.9**
+> **Version 0.5.10**
 
 A **fully local** Home Assistant integration for the Rheidon WB500-11K / WB500-11K-C-EU
 wallbox — no Rheidon cloud, no Bluetooth.
@@ -111,6 +111,13 @@ python3 scripts/rheidon_csms.py reset --dry-run
 In all cases the CSMS listen port must be reachable from the charger. For **Docker**,
 publish it, e.g. `-p 7073:7073`.
 
+> **Charger IP and Docker NAT** — the charger-IP allow-list compares the *peer address of
+> the inbound connection*. With HA in Docker bridge networking (`-p 7073:7073`), that peer
+> address is the Docker gateway (for example `172.17.0.1`), not the charger's LAN address,
+> because the connection is NAT'd. In that case either run HA with `--network host` (so the
+> charger's real address is visible), or leave the charger IP empty and rely on your network
+> isolation.
+
 ## Cloud relay — also control from the app
 
 By default the charger is controlled only by Home Assistant. You can optionally **relay**
@@ -155,6 +162,10 @@ Settings → Devices & services → Add integration → **"Rheidon Local (OCPP)"
 - **Port** — the CSMS listen port (default `7073`).
 - **idTag** — an RFID id for start (optional). Leave empty to auto-use the first card
   reported by the charger, or pick one at runtime with the **RFID tag** select entity.
+- **Charger IP address** — optional. When set, the CSMS only accepts the OCPP connection
+  from this peer and drops everything else, so another host on the network can't impersonate
+  the charger and receive your commands (including the RFID tag). Leave empty to accept any
+  peer.
 - **Relay to cloud** — optional; proxies the connection to the Rheidon cloud so the app can
   also control the charger (see [Cloud relay](#cloud-relay---also-control-from-the-app)).
 
@@ -194,6 +205,7 @@ On a scheduled start, the scheduler applies the schedule's mode and current (if 
 then starts charging.
 
 The scheduler checks once a minute and sends start/stop at the matching wall-clock time
-(local time).
+(local time). A schedule whose **Stop** time is earlier than (or equal to) its **Start**
+time crosses midnight: it stops on the following day.
 
 The charger connects in and reports automatically; entities populate once it does.
