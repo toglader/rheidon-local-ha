@@ -209,3 +209,50 @@ The scheduler checks once a minute and sends start/stop at the matching wall-clo
 time crosses midnight: it stops on the following day.
 
 The charger connects in and reports automatically; entities populate once it does.
+
+## Reverse-engineering the OCPP protocol (MITM proxy)
+
+The WB500-11K speaks standard OCPP 1.6J, but its current/mode/plug-now controls use
+**custom, non-standard** actions that aren't in the OCPP spec. These were discovered by
+sitting a man-in-the-middle proxy between the charger and the Rheidon cloud and watching
+the frames. `scripts/mitm_proxy.py` is that tool, kept in the repo so the protocol can be
+re-examined on future firmware (new actions, changed payloads).
+
+```
+python3 scripts/mitm_proxy.py --help
+python3 scripts/mitm_proxy.py                          # listen 0.0.0.0:7073 -> ws://8.211.24.170:7073
+python3 scripts/mitm_proxy.py --log capture.jsonl --verbose
+```
+
+It listens for the charger's WebSocket connection, dials the real CSMS, forwards every
+frame unchanged (so charging and billing keep working), and decodes each OCPP JSON frame
+to stdout and/or a JSONL capture file.
+
+**Point the charger at the proxy** — either redirect the CSMS address at the router, or
+repoint it via the cloud (see [Point the charger at Home Assistant](#1-point-the-charger-at-home-assistant)),
+using the proxy's address instead of Home Assistant:
+
+```bash
+python3 scripts/rheidon_csms.py set --host <proxy-ip> --port 7073
+```
+
+The proxy preserves the charger's request path (`/ws/CentralSystemService/<deviceNo>`), so
+the cloud still sees the charger's identity. Each capture line looks like:
+
+```json
+{"ts": "2026-12-29T10:00:00.000Z", "dir": "c->s", "cp_id": "DEV001",
+ "type": "call", "action": "SetCurrent", "unique_id": "123",
+ "payload": {"connectorId": 1, "current": 16}}
+```
+
+The custom actions the local integration relies on (and their direction):
+
+| Direction | Action | Payload |
+| --- | --- | --- |
+| charger → CSMS | `SetCurrent` | `{connectorId, current}` |
+| charger → CSMS | `SetChargingModeRequest` | `{connectorId, chargingMode}` |
+| charger → CSMS | `ReportCurrent` | `{current}` |
+| charger → CSMS | `ReportChargingModeRequest` | `{chargingMode}` |
+| charger → CSMS | `ReportInitSnapshot` | `{chargingMode, setCurrent, plugNow, cableMaxCurrent, …}` |
+| charger → CSMS | `ReportChargeDelay` | `{delayInTime}` |
+| charger → CSMS | `UploadCardInfo` | `{cardList}` |
