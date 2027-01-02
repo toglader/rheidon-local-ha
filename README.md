@@ -1,6 +1,6 @@
 # Rheidon WB500-11K — Local control via OCPP (Home Assistant)
 
-> **Version 0.5.13**
+> **Version 0.5.14**
 
 A **fully local** Home Assistant integration for the Rheidon WB500-11K / WB500-11K-C-EU
 wallbox — no Rheidon cloud, no Bluetooth.
@@ -9,12 +9,13 @@ wallbox — no Rheidon cloud, no Bluetooth.
 > that talks to the official Rheidon cloud (no router changes, but needs internet + an
 > account).
 
-The charger is a standard **OCPP 1.6J** charge point (an ESP32). It normally dials the
+The charger is a standard **OCPP 1.6J** charge point (an ESP32). It always dials the
 vendor's cloud CSMS at the public IP `8.211.24.170:7073` (what `api.rheidon-tech.com`
-resolves to; plain WebSocket, path `/ws/CentralSystemService/<id>`). This integration runs
-a **local CSMS** inside Home Assistant; point the charger at it — either by repointing its
-CSMS through the Rheidon cloud, or by redirecting the connection — and you get full local
-control.
+resolves to; plain WebSocket, path `/ws/CentralSystemService/<id>`). That CSMS address is
+**hard-coded in the charger firmware and cannot be changed** from the Rheidon+ app, its
+cloud API, or OCPP configuration. This integration runs a **local CSMS** inside Home
+Assistant; point the charger at it by redirecting its connection at the network level
+(see below).
 
 ## What it does
 
@@ -34,32 +35,9 @@ control.
 
 ## 1. Point the charger at Home Assistant
 
-The charger dials a hard-coded `8.211.24.170:7073` CSMS by default. Make it dial Home
-Assistant instead using **one** of these options. You can switch back or change the CSMS
-later — see [Change the CSMS later](#change-the-csms-later).
-
-### Option A — repoint the CSMS via the cloud (no router changes)
-
-The Rheidon+ app has an OCPP-settings page; the bundled script does the same from the
-command line. It logs into your Rheidon+ account, sets the charger's CSMS URL to
-`ws://<host>:<port>/ws/CentralSystemService/<deviceNo>`, and enables the OCPP override:
-
-```bash
-python3 scripts/rheidon_csms.py set --host <ha-ip> --port 7073
-```
-
-- `<ha-ip>` must be reachable from the charger (same LAN / subnet).
-- The charger must be **online with the Rheidon cloud** when you run it; the new address
-  applies on its next (re)connect — power-cycle it afterwards if it doesn't pick it up.
-- If `set` finishes with `saved serverUrl: None` (or empty), the cloud did not persist the
-  override — your charger revision does not support cloud-side repointing, so use
-  **Option B** (DNAT) instead.
-- With several devices, pass `--dev-id <devId>` or `--device-no <deviceNo>` **before** the
-  subcommand, e.g. `python3 scripts/rheidon_csms.py --dev-id <devId> status`.
-
-### Option B — router DNAT (no cloud involved)
-
-Redirect the hard-coded `8.211.24.170:7073` to HA:
+The charger always dials `8.211.24.170:7073`. There is no app, cloud, or OCPP setting to
+change that address — the only way to point it at the local CSMS is to redirect that
+destination at the network level (router DNAT / traffic rule):
 
 ```bash
 iptables -t nat -A PREROUTING -s <charger-ip> -d 8.211.24.170 -p tcp \
@@ -68,46 +46,15 @@ iptables -t nat -A PREROUTING -s <charger-ip> -d 8.211.24.170 -p tcp \
 (OpenWrt: a port-forward / traffic rule, source = charger, destination `8.211.24.170`,
 port 7073, redirect to HA.)
 
-To stop redirecting to HA, remove the rule with `-D` instead of `-A` (or disable the
-OpenWrt traffic rule), then power-cycle the charger.
+### Switching back to the cloud
 
-### Change the CSMS later
-
-Only one CSMS is active at a time. If the charger is pointed only at Home Assistant, the
+Only one CSMS is active at a time. If the charger is pointed at Home Assistant, the
 Rheidon cloud shows it as offline and cloud-only features are unavailable — unless you
 enable the [cloud relay](#cloud-relay---also-control-from-the-app) below.
 
-Use the script to inspect or change the target (run from the repo root):
-
-```bash
-# Show the current CSMS URL, enabled state, connection state and last error
-python3 scripts/rheidon_csms.py status
-
-# Point at Home Assistant again, or at a new host / port
-python3 scripts/rheidon_csms.py set --host <ha-ip> --port 7073
-
-# Or supply a full custom WebSocket URL
-python3 scripts/rheidon_csms.py set --url wss://<host>:<port>/ws/CentralSystemService/<deviceNo>
-
-# Restore the vendor cloud CSMS (needed for the Rheidon+ app / cloud firmware updates)
-python3 scripts/rheidon_csms.py reset
-
-# Preview a change without saving it
-python3 scripts/rheidon_csms.py set --host <ha-ip> --port 7073 --dry-run
-python3 scripts/rheidon_csms.py reset --dry-run
-```
-
-- `set` enables the OCPP server override (`ocppEnable: true`); `reset` restores
-  `ws://8.211.24.170:7073/ws/CentralSystemService/<deviceNo>` and disables the override.
-- The cloud API only queues a change; the charger applies it when it next connects to the
-  Rheidon cloud. If it is currently offline to the cloud (for example because of a local
-  redirect), revert that redirect and power-cycle the charger so it can pick up the new
-  configuration.
-- If you used **Option B** (DNAT), `reset` does not remove the router rule — remove that
-  too. If you used both options, undo both.
-- Credentials come from `RHEIDON_EMAIL` / `RHEIDON_PASSWORD` env vars, or are prompted
-  (`--email` is also supported); the password prompt is hidden.
-- After switching, check `status` and the integration's **Connected** binary sensor.
+To let the charger talk to the vendor cloud again, remove the redirect rule with `-D`
+instead of `-A` (or disable the OpenWrt traffic rule), then power-cycle the charger.
+Check the integration's **Connected** binary sensor after switching.
 
 ### Make the CSMS port reachable
 
@@ -235,13 +182,9 @@ It listens for the charger's WebSocket connection, dials the real CSMS, forwards
 frame unchanged (so charging and billing keep working), and decodes each OCPP JSON frame
 to stdout and/or a JSONL capture file.
 
-**Point the charger at the proxy** — either redirect the CSMS address at the router, or
-repoint it via the cloud (see [Point the charger at Home Assistant](#1-point-the-charger-at-home-assistant)),
-using the proxy's address instead of Home Assistant:
-
-```bash
-python3 scripts/rheidon_csms.py set --host <proxy-ip> --port 7073
-```
+**Point the charger at the proxy** — redirect its hard-coded CSMS destination at the router
+(see [Point the charger at Home Assistant](#1-point-the-charger-at-home-assistant)), using
+the proxy's address instead of Home Assistant.
 
 The proxy preserves the charger's request path (`/ws/CentralSystemService/<deviceNo>`), so
 the cloud still sees the charger's identity. Each capture line looks like:

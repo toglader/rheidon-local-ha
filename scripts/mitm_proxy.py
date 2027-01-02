@@ -29,11 +29,9 @@ Usage
     python3 scripts/mitm_proxy.py --listen 0.0.0.0:7073 --target ws://8.211.24.170:7073
     python3 scripts/mitm_proxy.py --log capture.jsonl --verbose
 
-Point the charger at this proxy either by redirecting the CSMS address (router
-DNAT of 8.211.24.170:7073 to this host) or by repointing its CSMS URL with the
-companion script::
-
-    python3 scripts/rheidon_csms.py set --host <proxy-ip> --port 7073
+Point the charger at this proxy by redirecting its hard-coded CSMS destination
+(router DNAT of 8.211.24.170:7073 to this host). The charger's CSMS address cannot
+be changed in the app, cloud, or OCPP configuration.
 
 The proxy preserves the charger's request path (e.g.
 ``/ws/CentralSystemService/<deviceNo>``), so the cloud still sees the charger's
