@@ -168,7 +168,7 @@ class RheidonLocalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     vol.Required(CONF_PORT, default=DEFAULT_PORT): vol.All(
                         vol.Coerce(int), vol.Range(min=1, max=65535)
                     ),
-                    vol.Required(CONF_ID_TAG, default=DEFAULT_ID_TAG): str,
+                    vol.Optional(CONF_ID_TAG, default=DEFAULT_ID_TAG): str,
                     vol.Optional(CONF_CHARGER_IP, default=DEFAULT_CHARGER_IP): str,
                     vol.Required(CONF_RELAY, default=False): bool,
                     vol.Optional(CONF_RELAY_URL, default=DEFAULT_RELAY_URL): str,
