@@ -664,10 +664,10 @@ class OcppProbeServer:
             self._record({"type": "raw", "cp_id": cp_id, "text": text[:2000]})
             return
         msg_type = msg[0]
-        if msg_type == 2 and len(msg) >= 4:
+        if msg_type == 2 and len(msg) >= 3:
             unique_id = str(msg[1])
             action = str(msg[2])
-            payload = msg[3] if isinstance(msg[3], dict) else {}
+            payload = msg[3] if len(msg) >= 4 and isinstance(msg[3], dict) else {}
             self._call_event(cp_id, "in", "call", unique_id, action, payload)
             self._log_call(cp_id, "in", action, payload)
             result, error = self._answer_call(cp_id, ws, action, payload)
@@ -802,10 +802,10 @@ class OcppProbeServer:
             await self._relay_send(up, text)
             return
         msg_type = msg[0]
-        if msg_type == 2 and len(msg) >= 4:
+        if msg_type == 2 and len(msg) >= 3:
             unique_id = str(msg[1])
             action = str(msg[2])
-            payload = msg[3] if isinstance(msg[3], dict) else {}
+            payload = msg[3] if len(msg) >= 4 and isinstance(msg[3], dict) else {}
             self._call_event(cp_id, "in", "call", unique_id, action, payload)
             self._log_call(cp_id, "in", action, payload)
             self._observe_call(cp_id, action, payload)
@@ -854,10 +854,10 @@ class OcppProbeServer:
             await self._relay_send(ws, text)
             return
         msg_type = msg[0]
-        if msg_type == 2 and len(msg) >= 4:
+        if msg_type == 2 and len(msg) >= 3:
             unique_id = str(msg[1])
             action = str(msg[2])
-            payload = msg[3] if isinstance(msg[3], dict) else {}
+            payload = msg[3] if len(msg) >= 4 and isinstance(msg[3], dict) else {}
             self._call_event(cp_id, "out", "call", unique_id, action, payload)
             self._log_call(cp_id, "out", action, payload)
         elif msg_type == 3 and len(msg) >= 3:

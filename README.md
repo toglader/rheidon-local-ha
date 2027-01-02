@@ -1,6 +1,6 @@
 # Rheidon WB500-11K — Local control via OCPP (Home Assistant)
 
-> **Version 0.5.11**
+> **Version 0.5.12**
 
 A **fully local** Home Assistant integration for the Rheidon WB500-11K / WB500-11K-C-EU
 wallbox — no Rheidon cloud, no Bluetooth.
@@ -265,3 +265,55 @@ The custom actions the local integration relies on (and their direction):
 | charger → CSMS | `UploadCardInfo` | `{cardList}` |
 | charger → CSMS | `AC500MeterValues` | `{meterValue: [{sampledValue: […per-phase V/A/W…], CP_PWM}]}` |
 | charger → CSMS | `ReportAC500Status` | `{connectorId, status}` |
+
+## Charger emulator (development)
+
+`scripts/charger_emulator.py` simulates a WB500-11K (OCPP 1.6J) so you can test the
+integration without the physical charger. It connects to the local CSMS, reports the
+charger and AC500 measurements, and accepts the integration's commands, while you control
+the car/plug/charging state live.
+
+Start the integration (or a CSMS on port 7073) and run:
+
+```bash
+python3 scripts/charger_emulator.py                          # default ws://127.0.0.1:7073/...
+python3 scripts/charger_emulator.py --plugged --no-ac500     # start plugged in, no AC500
+python3 scripts/charger_emulator.py --charge                  # start charging after boot
+python3 scripts/charger_emulator.py --http-port 8081         # enable HTTP control API
+```
+
+Interactive commands (stdin; type `help`):
+
+| Command | Effect |
+| --- | --- |
+| `plug` / `unplug` | plug/unplug the car (`Available` ↔ `Preparing`/`Charging`) |
+| `start` / `stop` | start/stop a charging transaction locally |
+| `current <6-16>` | set the charge-current limit |
+| `mode <ECO\|MAX\|Manual\|Plug Now>` | set the charge mode |
+| `delay <HH:MM[:SS]>` | set the charge delay |
+| `ac500 on\|off` | pair/unpair the AC500 and toggle its measurements |
+| `cards <id[,id...]>` | set the reported RFID cards |
+| `status` | print the current state |
+| `quit` | stop the emulator |
+
+Optional HTTP control API (`--http-port`):
+
+```bash
+curl localhost:8081/status
+curl -X POST localhost:8081/plug
+curl -X POST localhost:8081/current/10
+curl -X POST localhost:8081/mode/MAX
+curl -X POST localhost:8081/start
+curl -X POST localhost:8081/command -d 'ac500 off'
+```
+
+Notes:
+
+- If you configured the integration's **Charger IP address**, set it to `127.0.0.1` (or
+  leave it empty) or the emulator's connection will be dropped.
+- While charging the emulator accumulates energy; `MeterValues`/`AC500MeterValues` are sent
+  every `--meter-interval` seconds (default 5) and `Heartbeat` every `--heartbeat-interval`
+  seconds (default 30).
+- It reconnects automatically if the integration/CSMS restarts (`--no-reconnect` disables),
+  and can emulate different firmware/models via `--device-no`, `--current`,
+  `--cable-max-current`, `--ac500`/`--no-ac500`.
